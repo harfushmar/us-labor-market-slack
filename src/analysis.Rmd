@@ -1,0 +1,169 @@
+---
+title: "holgura del mercado laboral USA"
+author: "María Harfush"
+date: "2025-04-25"
+output: html_document
+---
+```{r}
+library(writexl)
+library(xts)
+library(tidyr)
+library(forecast)
+library(sandwich)
+library(lmtest)
+library(tidyverse)
+library(lubridate)
+library(stringr)
+library(ggthemes)
+library(lubridate)
+library(heatmaply)
+library(shiny)
+library(seasonal)
+library(seasonalview)
+library(ggplot2)
+library(dplyr)
+library(stats)
+library(MASS)
+library(strucchange)
+library(zoo)
+library(sandwich)
+library(urca)
+library(lmtest)
+library(vars)
+library(readxl)
+```
+#Descarga de las bases de datos
+```{r}
+leer_hoja <- function(sheet_name, range=range) 
+{
+  read_excel("../data/raw/labor_market_tightness.xlsx",
+             sheet = sheet_name,
+             col_names = TRUE,
+             col_types = NULL,
+             na = c("", "N/E", "NA"),
+             trim_ws = TRUE,
+             range = range)
+}
+sheets <- list(
+  list(name = "Monthly", range = NULL))
+sheets_data <- list()
+for (sheet in sheets)
+{
+  sheets_data[[sheet$name]] <- leer_hoja(sheet$name, range = sheet$range)
+}
+tightness <- sheets_data[["Monthly"]]
+
+tail(tightness)
+```
+
+```{r setup, include=FALSE}
+library(dplyr)
+library(tidyr)
+
+tightness$PrimeAgeNonemployment <- 100 - tightness$`Employment-Population Ratio - 25-54 Yrs.`
+tightness$UnemployedPerJobOpening <- tightness$`Unemployment Rate` / tightness$`Job Openings`
+tightness$QuitsSlack <- 1 - tightness$Quits
+
+tightness$Date <- as.Date(tightness$Date)
+
+base_period <- tightness %>% 
+  filter(Date >= as.Date("2001-01-01") & Date <= as.Date("2018-12-31"))
+
+z_score <- function(x, base) {
+  mu <- mean(base, na.rm = TRUE)
+  sigma <- sd(base, na.rm = TRUE)
+  (x - mu) / sigma
+}
+
+tightness$Z_Unemployment <- z_score(tightness$`Unemployment Rate`, base_period$`Unemployment Rate`)
+tightness$Z_PrimeNonEmp <- z_score(tightness$PrimeAgeNonemployment, base_period$PrimeAgeNonemployment)
+tightness$Z_UnempPerOpening <- z_score(tightness$UnemployedPerJobOpening, base_period$UnemployedPerJobOpening)
+tightness$Z_QuitsSlack <- z_score(tightness$QuitsSlack, base_period$QuitsSlack)
+```
+
+```{r pressure-plot, echo=FALSE}
+tightness_long <- tightness %>%
+  dplyr::select(
+    Date, 
+    Z_Unemployment, 
+    Z_PrimeNonEmp, 
+    Z_UnempPerOpening, 
+    Z_QuitsSlack
+  ) %>%
+  tidyr::pivot_longer(
+    -Date, 
+    names_to = "Indicator", 
+    values_to = "Zscore"
+  )
+
+tightness_long$Indicator <- dplyr::recode(
+  tightness_long$Indicator,
+  Z_Unemployment     = "Unemployment rate",
+  Z_PrimeNonEmp      = "Prime-age nonemployment rate",
+  Z_UnempPerOpening  = "Unemployed per job opening",
+  Z_QuitsSlack       = "Quits rate (slack)"
+)
+
+tightness_long <- tightness_long %>%
+  dplyr::mutate(
+    Indicator_esp = dplyr::recode(
+      Indicator,
+      "Unemployment rate"              = "Tasa de desempleo",
+      "Prime-age nonemployment rate"   = "Tasa de no empleo (25-54 años)",
+      "Unemployed per job opening"     = "Desempleados por vacante",
+      "Quits rate (slack)"             = "Tasa de renuncias (invertida)"
+    )
+  )
+```
+
+```{r pressure, echo=FALSE}
+etiquetas_fechas <- tightness_long %>%
+  filter(format(Date, "%Y-%m") %in% c("2020-04"
+                                      #,"2022-03"
+                                      ))
+
+ggplot(tightness_long, 
+       aes(x = Date, y = Zscore, color = Indicator_esp)) +
+  
+  geom_line(size = 0.6) +
+  
+  geom_text(data = etiquetas_fechas,
+            aes(label = round(Zscore, 2), color = Indicator_esp),  # <<<< Color correcto en etiquetas
+            vjust = 1, 
+            hjust = -0.5,
+            size = 3,
+            fontface = "bold",
+            show.legend = FALSE) +
+
+
+  geom_hline(yintercept = 0, linetype = "dashed", color = "gray1") +
+
+  scale_color_manual(values = c(
+    "Tasa de desempleo" = "blue3",
+    "Tasa de no empleo (25-54 años)" = "red3",
+    "Desempleados por vacante" = "goldenrod2",
+    "Tasa de renuncias (invertida)" = "springgreen4"
+  )) +
+
+  labs(
+    title = "Medidas de Holgura del Mercado Laboral (Estados Unidos)",
+    subtitle = "Medidas estandarizadas (Z-score), 2001–2021",
+    x = NULL,
+    y = "Z-score",
+    color = "Indicador"
+  ) +
+
+  theme_minimal(base_size = 13) +
+  theme(
+    plot.title = element_text(size = 13, face = "bold"),
+    plot.subtitle = element_text(size = 11),
+    axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1),
+    panel.grid.major = element_blank(),
+    panel.grid.minor = element_blank(),
+    legend.position = c(0.02, 0.98),
+    legend.justification = c(0, 1),
+    legend.background = element_rect(fill = alpha('white', 0.6), color = NA),
+    legend.title = element_blank(),
+    legend.text = element_text(size = 8)
+  )
+```
